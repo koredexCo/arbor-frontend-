@@ -98,6 +98,115 @@ export interface SimpleMissionPayload {
   provider?: string;
 }
 
+/**
+ * Task AY: ARBOR_QUALITY_GATES=on's result for one mutating step (backend's
+ * quality_gates.py -- run_quality_gates / dispatch_gate1_to_node). Shape varies
+ * per gate (some carry "files"/"tools"/"findings"/"reasons"), but every gate
+ * always carries its own "status" -- the only field this UI reads to decide
+ * color/verdict, never a shape it would have to guess at.
+ */
+export interface QualityGateResult {
+  status: "passed" | "failed" | "unverified" | "skipped" | string;
+  [key: string]: unknown;
+}
+
+export interface QualityGatesResult {
+  policy?: string;
+  execution_site?: string;
+  gates: Record<string, QualityGateResult>;
+}
+
+/**
+ * Mirrors the backend's own quality_gates.py::overall_verdict exactly (failed
+ * if any gate's status is "failed", passed otherwise) -- display-only, never
+ * consulted for any authorization decision, which the backend alone makes.
+ */
+export function qualityGatesOverallVerdict(gatesResult: QualityGatesResult | null | undefined): "passed" | "failed" {
+  const gates = gatesResult?.gates || {};
+  return Object.values(gates).some((g) => g?.status === "failed") ? "failed" : "passed";
+}
+
+/** Mirrors quality_gates.py::first_failing_gate -- the name of the first gate (in
+ * declaration order) whose status is "failed", or null if none failed. */
+export function firstFailingGate(gatesResult: QualityGatesResult | null | undefined): string | null {
+  const gates = gatesResult?.gates || {};
+  for (const [name, g] of Object.entries(gates)) {
+    if (g?.status === "failed") return name;
+  }
+  return null;
+}
+
+/**
+ * Task AY: one entry of the mission seal's own `human_approvals` list
+ * (backend's mrr_sealer.py HumanApprovalEvidence) -- round-trips inside the
+ * opaque `sealed_mrr` dict, never a typed top-level field.
+ */
+export interface MissionHumanApprovalEvidence {
+  token_id?: string;
+  policy_level?: string;
+  primary_operator_id?: string;
+  secondary_operator_id?: string | null;
+  reconciliation_verdict?: string | null;
+}
+
+/**
+ * Defensively reads sealed_mrr.human_approvals[0] out of the untyped sealed_mrr
+ * dict -- returns null for anything that doesn't match the expected shape
+ * (no seal yet, an empty list, a malformed entry) rather than guessing.
+ */
+export function extractHumanApprovalEvidence(
+  sealedMrr: Record<string, unknown> | null | undefined
+): MissionHumanApprovalEvidence | null {
+  const list = sealedMrr?.human_approvals;
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const entry = list[0];
+  if (!entry || typeof entry !== "object") return null;
+  const e = entry as Record<string, unknown>;
+  if (typeof e.primary_operator_id !== "string" && typeof e.policy_level !== "string") return null;
+  return {
+    token_id: typeof e.token_id === "string" ? e.token_id : undefined,
+    policy_level: typeof e.policy_level === "string" ? e.policy_level : undefined,
+    primary_operator_id: typeof e.primary_operator_id === "string" ? e.primary_operator_id : undefined,
+    secondary_operator_id: typeof e.secondary_operator_id === "string" ? e.secondary_operator_id : null,
+    reconciliation_verdict: typeof e.reconciliation_verdict === "string" ? e.reconciliation_verdict : null,
+  };
+}
+
+export type ApprovalSourceKind = "human" | "policy" | "break_glass" | "unknown";
+
+export interface ApprovalSource {
+  kind: ApprovalSourceKind;
+  label: string;
+}
+
+const BREAK_GLASS_POLICY_LEVEL = "LEVEL_7_BREAK_GLASS";
+const AUTO_APPROVAL_ID_PREFIX = "policy:";
+
+/**
+ * Task AY: there is no single "approval source" field -- this derives a
+ * display label from the same two fields docs/design/APPROVAL_POLICIES.md §3
+ * documents as the authoritative way to tell an automated approval from a
+ * human one: approver_id (every automated approval's starts with "policy:",
+ * which a human operator's workspace-role-derived identity never produces)
+ * and policy_level (break-glass approvals are always "LEVEL_7_BREAK_GLASS").
+ * Never itself an authorization decision -- purely for display.
+ */
+export function resolveApprovalSource(evidence: MissionHumanApprovalEvidence | null | undefined): ApprovalSource {
+  if (!evidence) return { kind: "unknown", label: "Unknown" };
+  if (evidence.policy_level === BREAK_GLASS_POLICY_LEVEL) {
+    return { kind: "break_glass", label: "Break-glass (dual-custody emergency approval)" };
+  }
+  const operatorId = evidence.primary_operator_id || "";
+  if (operatorId.startsWith(AUTO_APPROVAL_ID_PREFIX)) {
+    const rule = operatorId.slice(AUTO_APPROVAL_ID_PREFIX.length);
+    return { kind: "policy", label: `Auto-approved by policy (${rule || "allowlist"})` };
+  }
+  if (operatorId) {
+    return { kind: "human", label: `Approved by ${operatorId}` };
+  }
+  return { kind: "unknown", label: "Unknown" };
+}
+
 export interface SimpleMissionResponseData {
   mission_id: string;
   status: string;
@@ -120,6 +229,13 @@ export interface SimpleMissionResponseData {
   step_results?: MissionStepResult[] | null;
   not_executed_steps?: MissionNotExecutedStep[] | null;
   mission_failure_record?: MissionFailureRecord | null;
+  // Task AY: already returned by both execute_simple's POST response and GET
+  // /api/v1/missions/{id} (missions_routes.py's shared SimpleMissionResponse) but
+  // dropped here before this task -- see docs/design/MISSION_RISK_APPROVAL_GATES_UI.md.
+  quality_gates?: QualityGatesResult | null;
+  rollback_available?: boolean | null;
+  rollback_snapshot?: Record<string, unknown> | null;
+  rollback?: Record<string, unknown> | null;
 }
 
 export interface StatusPresentation {
@@ -367,6 +483,12 @@ export interface MissionRecord {
   mission_failure_record_signature_valid?: boolean | null;
   step_results?: MissionStepResult[] | null;
   not_executed_steps?: MissionNotExecutedStep[] | null;
+  // Task AY: see docs/design/MISSION_RISK_APPROVAL_GATES_UI.md -- merged onto
+  // this record from the single-mission GET overlay, same pattern as step_count.
+  quality_gates?: QualityGatesResult | null;
+  rollback_available?: boolean | null;
+  rollback_snapshot?: Record<string, unknown> | null;
+  rollback?: Record<string, unknown> | null;
 }
 
 export interface OrchestrationResponseData {
@@ -595,6 +717,26 @@ export interface MissionPlanPreviewStep {
   status: string;
   action: string;
   parameters?: Record<string, unknown> | null;
+  // Task AT Part 1 / Task AY: "read" | "sandbox_write" | "high_risk" | "unknown" --
+  // see classify_step_risk (risk_classification.py). Pre-execution only: a step
+  // that has already run and sealed does not carry this on its step_results entry.
+  risk_class?: string | null;
+  description?: string | null;
+}
+
+/** Task AY: display metadata for a plan-preview step's risk_class -- never
+ * changes any approval decision, which the backend alone makes via
+ * requires_strong_confirmation/HIGH_RISK_TOOLS. */
+export const RISK_CLASS_LABELS: Record<string, { label: string; tone: "muted" | "info" | "warning" | "danger" }> = {
+  read: { label: "Read", tone: "muted" },
+  sandbox_write: { label: "Sandboxed write", tone: "info" },
+  high_risk: { label: "High risk", tone: "danger" },
+  unknown: { label: "Unknown risk", tone: "warning" },
+};
+
+export function resolveRiskClassLabel(riskClass: string | null | undefined): { label: string; tone: "muted" | "info" | "warning" | "danger" } {
+  if (!riskClass) return RISK_CLASS_LABELS.unknown;
+  return RISK_CLASS_LABELS[riskClass] ?? RISK_CLASS_LABELS.unknown;
 }
 
 export interface MissionApprovalReviewer {
@@ -763,6 +905,11 @@ export interface ExecuteSimpleFinalResponse {
   not_executed_steps?: MissionNotExecutedStep[];
   mission_failure_record?: MissionFailureRecord | null;
   test_run_result?: MissionTestRunResult | null;
+  quality_gates?: QualityGatesResult | null;
+  rollback_available?: boolean | null;
+  rollback_snapshot?: Record<string, unknown> | null;
+  rollback?: Record<string, unknown> | null;
+  sealed_mrr?: Record<string, unknown> | null;
 }
 
 export type ExecuteSimpleOutcome =
@@ -1060,6 +1207,20 @@ export type ApprovalRequestStatusValue =
   | "CANCELLED"
   | "CONSUMED";
 
+/**
+ * Task AY (docs/design/APPROVAL_PR_PREVIEW.md): the one allowlisted preview
+ * GET /api/v1/approvals and GET /api/v1/approvals/{id} attach to a
+ * github.pull_request.create request, only when ARBOR_APPROVAL_PR_PREVIEW_ENABLED
+ * is on. Absent for every other tool, and absent entirely (not null) when the
+ * flag is off -- never fabricate branch/base/title from anything else.
+ */
+export interface ApprovalPrParametersPreview {
+  branch?: string;
+  base?: string;
+  title?: string;
+  mission_id?: string;
+}
+
 export interface ApprovalRequestSummary {
   request_id: string;
   workspace_id: string;
@@ -1068,6 +1229,13 @@ export interface ApprovalRequestSummary {
   status: ApprovalRequestStatusValue;
   created_at: string;
   expires_at: string;
+  parameters_preview?: ApprovalPrParametersPreview;
+  // Task AY: who/what decided this request -- see resolveApprovalSource. Absent
+  // while PENDING; a real backend never sends these unset (response_model_
+  // exclude_unset on this endpoint), so treat missing as "not decided yet".
+  approver_id?: string | null;
+  approver_role?: string | null;
+  decision_reason?: string | null;
 }
 
 export type ApprovalRequestOutcome =
