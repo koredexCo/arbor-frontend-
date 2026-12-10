@@ -30,13 +30,6 @@ import {
   subscribeToWorkspaceChanges,
 } from "../services/workspaceContext";
 
-/** The real backend never includes raw parameters on these endpoints -- only
- * a parameters_digest hash -- so this is a defensive, optional read, never a
- * guarantee. See orchestratorApi.ts's ApprovalRequestSummary. */
-type ApprovalWithOptionalParameters = ApprovalRequestSummary & {
-  parameters?: Record<string, unknown> | null;
-};
-
 interface PendingApprovalAction {
   requestId: string;
   toolName: string;
@@ -231,8 +224,19 @@ export const GovernancePage: React.FC = () => {
             />
           ) : (
             approvals.map((app) => {
-              const params = (app as ApprovalWithOptionalParameters).parameters;
+              // Task AY: the real backend never includes raw parameters on these
+              // endpoints -- only a parameters_digest hash, plus this one allowlisted
+              // preview for github.pull_request.create when ARBOR_APPROVAL_PR_PREVIEW_ENABLED
+              // is on (docs/design/APPROVAL_PR_PREVIEW.md). Absent entirely (not shown
+              // as empty) for every other tool, or when the flag is off.
+              const prPreview = app.parameters_preview;
               const isActingOnThis = pendingAction?.requestId === app.request_id;
+              const isDecided = app.status !== "PENDING";
+              const approvalSourceLabel = app.approver_id
+                ? app.approver_id.startsWith("policy:")
+                  ? `Auto-approved by policy (${app.approver_id.slice("policy:".length) || "allowlist"})`
+                  : `Decided by ${app.approver_id}${app.approver_role ? ` (${app.approver_role})` : ""}`
+                : null;
 
               return (
                 <div
@@ -263,20 +267,29 @@ export const GovernancePage: React.FC = () => {
                     <div className="sm:col-span-2">Expires: {new Date(app.expires_at).toLocaleString()}</div>
                   </div>
 
-                  {params && typeof params === "object" ? (
-                    app.tool_name === "github.pull_request.create" ? (
-                      <div className="text-xs font-mono text-app-muted bg-app-secondary p-3 rounded-lg border border-app-subtle space-y-1">
-                        {"branch" in params && <div>Branch: {String((params as Record<string, unknown>).branch)}</div>}
-                        {"base" in params && <div>Base: {String((params as Record<string, unknown>).base)}</div>}
-                        {"title" in params && <div>Title: {String((params as Record<string, unknown>).title)}</div>}
+                  {prPreview ? (
+                    <div className="text-xs font-mono text-app-muted bg-app-secondary p-3 rounded-lg border border-app-subtle space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider text-app-dim mb-1">
+                        Pull request preview
                       </div>
-                    ) : (
-                      <pre className="text-[11px] font-mono text-app-muted bg-app-secondary p-3 rounded-lg border border-app-subtle overflow-x-auto whitespace-pre-wrap">
-                        {JSON.stringify(params, null, 2)}
-                      </pre>
-                    )
+                      {prPreview.branch && <div>Branch: {prPreview.branch}</div>}
+                      {prPreview.base && <div>Base: {prPreview.base}</div>}
+                      {prPreview.title && <div>Title: {prPreview.title}</div>}
+                    </div>
                   ) : (
-                    <div className="text-[11px] text-app-dim">Parameters are not exposed by this endpoint.</div>
+                    <div className="text-[11px] text-app-dim">
+                      {app.tool_name === "github.pull_request.create"
+                        ? "No PR preview available for this request (ARBOR_APPROVAL_PR_PREVIEW_ENABLED may be off)."
+                        : "Parameters are not exposed by this endpoint."}
+                    </div>
+                  )}
+
+                  {/* Task AY: approval source -- which operator/policy actually decided
+                      this request. Absent while PENDING (nothing has decided it yet). */}
+                  {isDecided && approvalSourceLabel && (
+                    <div className="text-[11px] font-mono text-app-dim">
+                      {approvalSourceLabel}
+                    </div>
                   )}
 
                   {app.status === "PENDING" && !isActingOnThis && (

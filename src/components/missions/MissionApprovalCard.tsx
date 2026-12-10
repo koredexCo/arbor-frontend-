@@ -3,6 +3,7 @@ import { ShieldCheck, CheckCircle2, XCircle, Copy, Check } from "lucide-react";
 import {
   resolveNodeApprovalMode,
   resolveRequiresStrongConfirmation,
+  resolveRiskClassLabel,
   type MissionApprovalDetail,
 } from "../../services/orchestratorApi";
 
@@ -129,13 +130,33 @@ export const MissionApprovalCard: React.FC<MissionApprovalCardProps> = ({
                   isAwaiting ? "bg-amber-500/10 border-amber-500/40" : "bg-app-secondary border-app-border"
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-mono font-bold text-app-text">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-app-text truncate">
                     [{step.status}] {step.step_id}: {step.action}
                   </span>
-                  {isAwaiting && (
-                    <span className="text-[10px] font-bold uppercase text-amber-400">Awaiting Approval</span>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {/* Task AY: risk_class comes from the backend's own classify_step_risk,
+                        on the plan preview only -- see resolveRiskClassLabel. */}
+                    {step.risk_class && (() => {
+                      const riskLabel = resolveRiskClassLabel(step.risk_class);
+                      const riskToneClass =
+                        riskLabel.tone === "danger"
+                          ? "bg-rose-500/20 text-rose-300"
+                          : riskLabel.tone === "warning"
+                          ? "bg-amber-500/20 text-amber-300"
+                          : riskLabel.tone === "info"
+                          ? "bg-sky-500/20 text-sky-300"
+                          : "bg-app-secondary text-app-dim";
+                      return (
+                        <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${riskToneClass}`}>
+                          {riskLabel.label}
+                        </span>
+                      );
+                    })()}
+                    {isAwaiting && (
+                      <span className="text-[10px] font-bold uppercase text-amber-400">Awaiting Approval</span>
+                    )}
+                  </div>
                 </div>
                 {isAwaiting && (
                   <div className="space-y-2">
