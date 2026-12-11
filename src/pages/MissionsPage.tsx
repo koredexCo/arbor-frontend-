@@ -54,6 +54,7 @@ import {
   firstFailingGate,
   extractHumanApprovalEvidence,
   resolveApprovalSource,
+  extractMigrationRecordSummary,
 } from "../services/orchestratorApi";
 import { removeMissionRun, type StoredMissionRun } from "../services/missionRunStore";
 import { reconcileMissionRuns } from "../services/missionRunReconciler";
@@ -1093,6 +1094,44 @@ export const MissionsPage: React.FC = () => {
                     {approvalEvidence.policy_level && (
                       <div className="text-[11px] font-mono text-app-dim">
                         Policy level: <span className="text-app-text">{approvalEvidence.policy_level}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* docs/design/MIGRATE_MISSION.md §3.2/§5.3: a one-line summary of this
+                  mission's additive `migration_record` seal field -- hidden entirely for
+                  any mission that never ran a "migration.run" step (ARBOR_CODE_MIGRATE=off,
+                  the default, or any non-migration mission), never guessed or defaulted.
+                  The full detail already lives in the rendered summary.md/appendix.md
+                  artifacts (Deliverables tab, MissionArtifactsPanel). */}
+              {(() => {
+                const migrationRecord = extractMigrationRecordSummary(activeMission.sealed_mrr);
+                if (!migrationRecord) return null;
+                return (
+                  <div className="p-5 bg-app-card border border-app-border rounded-xl space-y-2">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-app-dim flex items-center gap-2">
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Migration Record
+                    </h4>
+                    <div className="text-xs font-mono text-app-text">
+                      {migrationRecord.files_changed} of {migrationRecord.files_total} files migrated
+                      {" · "}before tests {migrationRecord.before_tests_passed}/{migrationRecord.before_tests_total} passed
+                      {" · "}after tests {migrationRecord.after_tests_passed}/{migrationRecord.after_tests_total} passed
+                    </div>
+                    {migrationRecord.behavior_all_match !== null && (
+                      <div className="text-[11px] font-mono text-app-dim">
+                        Behavior comparison:{" "}
+                        <span className={migrationRecord.behavior_all_match ? "text-emerald-400" : "text-rose-400"}>
+                          {migrationRecord.behavior_all_match ? "all probes matched" : "mismatch detected"}
+                        </span>
+                      </div>
+                    )}
+                    {migrationRecord.tool_name && (
+                      <div className="text-[11px] font-mono text-app-dim">
+                        Tool: <span className="text-app-text">{migrationRecord.tool_name}</span>
+                        {migrationRecord.tool_version && ` ${migrationRecord.tool_version}`}
                       </div>
                     )}
                   </div>
