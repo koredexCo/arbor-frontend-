@@ -172,6 +172,76 @@ export function extractHumanApprovalEvidence(
   };
 }
 
+/**
+ * docs/design/MIGRATE_MISSION.md §3.2/§5.3: a mission sealed through a
+ * "migration.run" dispatch (ARBOR_CODE_MIGRATE=on) carries an additive
+ * `migration_record` field inside sealed_mrr -- absent/null for every mission
+ * sealed before this field existed or that never ran a migration step. Field
+ * names here match migration_orchestrator.py's own returned dict exactly
+ * (simple_loop.py's 8c step copies them verbatim): migration_type, tool_name,
+ * tool_version, file_changes (list of {path, before_sha256, after_sha256,
+ * changed, tool, tool_version, reason}), before_test/after_test (test_runner.py's
+ * TestRunResult shape: passed/failed/errors/skipped/collection_error/exit_code/
+ * duration_ms/stdout/stderr/all_passed/total_run), behavior_comparison
+ * ({all_match, comparisons: [...]}), coverage_gap_by_file.
+ */
+export interface MissionMigrationRecordSummary {
+  migration_type?: string;
+  tool_name?: string;
+  tool_version?: string;
+  files_total: number;
+  files_changed: number;
+  before_tests_passed: number;
+  before_tests_total: number;
+  after_tests_passed: number;
+  after_tests_total: number;
+  behavior_all_match: boolean | null;
+}
+
+/**
+ * Defensively reads sealed_mrr.migration_record out of the untyped sealed_mrr
+ * dict -- returns null (hide, never guess/default) unless the field is present
+ * as an object; counts default to 0 only for a present-but-empty list/missing
+ * sub-object, never for the whole record being absent.
+ */
+export function extractMigrationRecordSummary(
+  sealedMrr: Record<string, unknown> | null | undefined
+): MissionMigrationRecordSummary | null {
+  const record = sealedMrr?.migration_record;
+  if (!record || typeof record !== "object") return null;
+  const r = record as Record<string, unknown>;
+
+  const fileChanges = Array.isArray(r.file_changes) ? r.file_changes : [];
+  const filesChanged = fileChanges.filter(
+    (fc) => fc && typeof fc === "object" && (fc as Record<string, unknown>).changed === true
+  ).length;
+
+  const beforeTest = (r.before_test && typeof r.before_test === "object" ? r.before_test : {}) as Record<
+    string,
+    unknown
+  >;
+  const afterTest = (r.after_test && typeof r.after_test === "object" ? r.after_test : {}) as Record<
+    string,
+    unknown
+  >;
+  const behaviorComparison = (
+    r.behavior_comparison && typeof r.behavior_comparison === "object" ? r.behavior_comparison : {}
+  ) as Record<string, unknown>;
+
+  return {
+    migration_type: typeof r.migration_type === "string" ? r.migration_type : undefined,
+    tool_name: typeof r.tool_name === "string" ? r.tool_name : undefined,
+    tool_version: typeof r.tool_version === "string" ? r.tool_version : undefined,
+    files_total: fileChanges.length,
+    files_changed: filesChanged,
+    before_tests_passed: typeof beforeTest.passed === "number" ? beforeTest.passed : 0,
+    before_tests_total: typeof beforeTest.total_run === "number" ? beforeTest.total_run : 0,
+    after_tests_passed: typeof afterTest.passed === "number" ? afterTest.passed : 0,
+    after_tests_total: typeof afterTest.total_run === "number" ? afterTest.total_run : 0,
+    behavior_all_match: typeof behaviorComparison.all_match === "boolean" ? behaviorComparison.all_match : null,
+  };
+}
+
 export type ApprovalSourceKind = "human" | "policy" | "break_glass" | "unknown";
 
 export interface ApprovalSource {
@@ -780,6 +850,41 @@ export interface MissionApprovalDetail {
   reviewer?: MissionApprovalReviewer;
   node_approval_mode?: string | null;
   requires_strong_confirmation?: boolean;
+}
+
+/**
+ * docs/design/MIGRATE_MISSION.md Part 7 Phase F / §1.4: the tool name CAS #1
+ * (`migration.run`) requests are always created for. There is no backend-built
+ * allowlisted `parameters_preview` for this tool today (unlike
+ * `github.pull_request.create` -- see ApprovalPrParametersPreview below, built
+ * server-side in approval_routes.py); `capability_mapper.py`'s "code:migrate"
+ * branch only ever sets `migration_type`/`target_dir` on the step's own raw
+ * `parameters` (migration_orchestrator.py's full params dict never carries
+ * anything else for this tool), so those two fields are read directly out of
+ * the already-present raw parameters instead -- nothing invented, nothing the
+ * backend didn't already send.
+ */
+export const MIGRATION_RUN_TOOL_NAME = "migration.run";
+
+export interface MigrationRunPreview {
+  migration_type: string;
+  target_dir: string;
+}
+
+/**
+ * Builds the `migration.run` CAS #1 preview (§1.4) from a step's/approval's own
+ * raw `parameters` -- returns null (hide, never guess) unless both
+ * `migration_type` and `target_dir` are present and strings, so a malformed or
+ * future-shaped parameters object never renders a half-filled preview.
+ */
+export function extractMigrationRunPreview(
+  parameters: Record<string, unknown> | null | undefined
+): MigrationRunPreview | null {
+  if (!parameters) return null;
+  const migrationType = parameters.migration_type;
+  const targetDir = parameters.target_dir;
+  if (typeof migrationType !== "string" || typeof targetDir !== "string") return null;
+  return { migration_type: migrationType, target_dir: targetDir };
 }
 
 /**
