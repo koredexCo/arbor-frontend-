@@ -50,6 +50,10 @@ import {
   type AuthoritativeMissionStatus,
   type PlanStepData,
   type SimpleMissionResponseData,
+  qualityGatesOverallVerdict,
+  firstFailingGate,
+  extractHumanApprovalEvidence,
+  resolveApprovalSource,
 } from "../services/orchestratorApi";
 import { removeMissionRun, type StoredMissionRun } from "../services/missionRunStore";
 import { reconcileMissionRuns } from "../services/missionRunReconciler";
@@ -266,6 +270,14 @@ export const MissionsPage: React.FC = () => {
       step_results: missionDetailOverlay.step_results ?? baseActiveMission.step_results,
       not_executed_steps: missionDetailOverlay.not_executed_steps ?? baseActiveMission.not_executed_steps,
       mission_failure_record: missionDetailOverlay.mission_failure_record ?? baseActiveMission.mission_failure_record,
+      // Task AY: quality_gates/rollback_*/sealed_mrr are only reliably present on
+      // this single-mission GET overlay (the list endpoint's own copy, if any,
+      // may be stale) -- same "overlay wins when present" rule as the fields above.
+      quality_gates: missionDetailOverlay.quality_gates ?? baseActiveMission.quality_gates,
+      rollback_available: missionDetailOverlay.rollback_available ?? baseActiveMission.rollback_available,
+      rollback_snapshot: missionDetailOverlay.rollback_snapshot ?? baseActiveMission.rollback_snapshot,
+      rollback: missionDetailOverlay.rollback ?? baseActiveMission.rollback,
+      sealed_mrr: missionDetailOverlay.sealed_mrr ?? baseActiveMission.sealed_mrr,
     };
   }, [baseActiveMission, missionDetailOverlay]);
 
@@ -1054,6 +1066,126 @@ export const MissionsPage: React.FC = () => {
                   )}
                 </div>
               </div>
+
+              {/* Task AY: Approval Source -- who/what actually approved this mission's
+                  mutating action (human / auto-approval policy / break-glass). Derived
+                  from sealed_mrr.human_approvals[0]; hidden entirely when there is no
+                  seal yet or no approval was ever needed, never guessed. */}
+              {(() => {
+                const approvalEvidence = extractHumanApprovalEvidence(activeMission.sealed_mrr);
+                if (!approvalEvidence) return null;
+                const source = resolveApprovalSource(approvalEvidence);
+                const toneClass =
+                  source.kind === "break_glass"
+                    ? "text-rose-400"
+                    : source.kind === "policy"
+                    ? "text-amber-400"
+                    : source.kind === "human"
+                    ? "text-emerald-400"
+                    : "text-app-dim";
+                return (
+                  <div className="p-5 bg-app-card border border-app-border rounded-xl space-y-2">
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-app-dim flex items-center gap-2">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      Approval Source
+                    </h4>
+                    <div className={cn("text-xs font-mono font-semibold", toneClass)}>{source.label}</div>
+                    {approvalEvidence.policy_level && (
+                      <div className="text-[11px] font-mono text-app-dim">
+                        Policy level: <span className="text-app-text">{approvalEvidence.policy_level}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* Task AY: Quality Gate Results -- ARBOR_QUALITY_GATES=on's per-gate
+                  outcomes for this mission's mutating step. Absent (hidden) for any
+                  mission run with the flag off, never shown as "passed" by default. */}
+              {activeMission.quality_gates && (
+                <div className="p-5 bg-app-card border border-app-border rounded-xl space-y-3">
+                  <div className="flex items-center justify-between text-xs font-semibold text-app-text">
+                    <span className="flex items-center gap-2">
+                      <FileCheck2 className="w-4 h-4 text-app-text" />
+                      Quality Gate Results
+                    </span>
+                    <FeatureUnavailableBadge
+                      status={qualityGatesOverallVerdict(activeMission.quality_gates) === "passed" ? "LIVE" : "UNAVAILABLE"}
+                      label={qualityGatesOverallVerdict(activeMission.quality_gates) === "passed" ? "ALL GATES PASSED" : "GATE FAILED"}
+                    />
+                  </div>
+                  <div className="text-[11px] font-mono text-app-dim">
+                    Execution site: <span className="text-app-text">{activeMission.quality_gates.execution_site || "—"}</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {(() => {
+                      const failingGateName = firstFailingGate(activeMission.quality_gates);
+                      return Object.entries(activeMission.quality_gates.gates || {}).map(([gateName, gate]) => {
+                        const status = gate?.status || "unverified";
+                        const isFailing = failingGateName === gateName;
+                        return (
+                          <div
+                            key={gateName}
+                            className={cn(
+                              "p-2.5 rounded-lg border text-xs font-mono flex items-center justify-between",
+                              isFailing ? "bg-rose-500/10 border-rose-500/40" : "bg-app-secondary border-app-border"
+                            )}
+                          >
+                            <span className="text-app-text">{gateName}</span>
+                            <span
+                              className={cn(
+                                "text-[10px] font-bold uppercase",
+                                status === "passed"
+                                  ? "text-emerald-400"
+                                  : status === "failed"
+                                  ? "text-rose-400"
+                                  : "text-amber-400"
+                              )}
+                            >
+                              {String(status)}
+                            </span>
+                          </div>
+                        );
+                      });
+                    })()}
+                  </div>
+                </div>
+              )}
+
+              {/* Task AY: Rollback -- a quality-gate failure only OFFERS this snapshot
+                  (ref + method), it is never auto-restored by the backend; there is
+                  currently no backend endpoint this UI can call to execute it, so this
+                  is informational only, never a button that would call nothing. */}
+              {(activeMission.rollback_available || activeMission.rollback) && (
+                <div className="p-5 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-400 flex items-center gap-2">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    Rollback
+                  </h4>
+                  {activeMission.rollback ? (
+                    <div className="text-[11px] font-mono text-app-muted">
+                      This mission's changes were automatically restored after a verification
+                      failure.
+                      <pre className="mt-2 p-2.5 bg-app-secondary border border-app-border rounded text-[11px] font-mono text-app-text overflow-x-auto whitespace-pre-wrap">
+                        {JSON.stringify(activeMission.rollback, null, 2)}
+                      </pre>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-[11px] text-amber-200/90 leading-relaxed">
+                        A pre-write snapshot was taken before the failing step and is available to
+                        restore, but was not automatically applied. There is no action here to
+                        trigger it yet -- restoring requires a backend operator.
+                      </p>
+                      {activeMission.rollback_snapshot && (
+                        <pre className="p-2.5 bg-app-secondary border border-app-border rounded text-[11px] font-mono text-app-text overflow-x-auto whitespace-pre-wrap">
+                          {JSON.stringify(activeMission.rollback_snapshot, null, 2)}
+                        </pre>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
 
               {/* Invariant Checks Performed */}
               <div className="p-5 bg-app-card border border-app-border rounded-xl space-y-3">
