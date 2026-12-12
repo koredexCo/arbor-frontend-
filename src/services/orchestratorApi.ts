@@ -137,6 +137,80 @@ export function firstFailingGate(gatesResult: QualityGatesResult | null | undefi
 }
 
 /**
+ * Gate 6 (adversarial code reviewer)'s own entry inside quality_gates.gates --
+ * backend's adversarial_code_reviewer.py / quality_gates.py::build_reviewer_gate_entry.
+ * "reviewed": a real verdict ("no_concerns" or "concerns", with a "concerns" list).
+ * "unavailable": the reviewer never produced a usable verdict -- "reason" says why
+ * (e.g. "timeout", "same-family", "invalid_json"); never has "verdict"/"concerns" in
+ * that case. Gate 6's own "status" is advisory only -- never "failed", so it never
+ * participates in qualityGatesOverallVerdict/firstFailingGate above.
+ */
+export interface QualityGateReviewerResult {
+  status: "reviewed" | "unavailable" | string;
+  verdict?: "no_concerns" | "concerns" | string;
+  concerns?: string[];
+  reason?: string;
+  provider?: string;
+  model_id?: string;
+  [key: string]: unknown;
+}
+
+/**
+ * Reads quality_gates.gates.reviewer off an already-typed QualityGatesResult.
+ * Returns null when the key is absent (Gate 6 never ran for this mission/step --
+ * quality gates off, a non-write step, or no project_path/node) rather than
+ * guessing or defaulting to any particular status.
+ */
+export function extractReviewerGateResult(
+  gatesResult: QualityGatesResult | null | undefined
+): QualityGateReviewerResult | null {
+  const reviewer = gatesResult?.gates?.reviewer;
+  return reviewer ? (reviewer as QualityGateReviewerResult) : null;
+}
+
+export interface MissionStepReviewerEntry {
+  step_id?: string;
+  tool_name?: string;
+  reviewer: QualityGateReviewerResult;
+}
+
+/**
+ * Multi-step missions Phase 1 (minimal sealing chain): each step already has its
+ * own, completely unmodified SealedMRR under sealed_mission_chain.step_seals[i].seal
+ * (mrr_sealer.py's SealedMissionChain, built by simple_loop.py's
+ * _seal_mission_chain) -- a single-action mission's own Gate 6 result instead lives
+ * directly on quality_gates.gates.reviewer (see extractReviewerGateResult above) and
+ * never sets sealed_mission_chain at all. Defensively walks the untyped
+ * sealed_mission_chain dict (same posture as extractHumanApprovalEvidence/
+ * extractMigrationRecordSummary below) -- returns [] rather than guessing for
+ * anything that doesn't match the expected shape, including a step whose own seal
+ * never ran Gate 6.
+ */
+export function extractStepReviewerResults(
+  sealedMissionChain: Record<string, unknown> | null | undefined
+): MissionStepReviewerEntry[] {
+  const stepSeals = sealedMissionChain?.step_seals;
+  if (!Array.isArray(stepSeals)) return [];
+  const out: MissionStepReviewerEntry[] = [];
+  for (const entry of stepSeals) {
+    if (!entry || typeof entry !== "object") continue;
+    const e = entry as Record<string, unknown>;
+    const seal = e.seal;
+    if (!seal || typeof seal !== "object") continue;
+    const gatesResult = (seal as Record<string, unknown>).quality_gates;
+    if (!gatesResult || typeof gatesResult !== "object") continue;
+    const reviewer = extractReviewerGateResult(gatesResult as QualityGatesResult);
+    if (!reviewer) continue;
+    out.push({
+      step_id: typeof e.step_id === "string" ? e.step_id : undefined,
+      tool_name: typeof e.tool_name === "string" ? e.tool_name : undefined,
+      reviewer,
+    });
+  }
+  return out;
+}
+
+/**
  * Task AY: one entry of the mission seal's own `human_approvals` list
  * (backend's mrr_sealer.py HumanApprovalEvidence) -- round-trips inside the
  * opaque `sealed_mrr` dict, never a typed top-level field.
@@ -236,6 +310,8 @@ export interface SimpleMissionResponseData {
   rollback_available?: boolean | null;
   rollback_snapshot?: Record<string, unknown> | null;
   rollback?: Record<string, unknown> | null;
+  // Gate 6 UI: see MissionRecord's own copy of this field below for what it is.
+  sealed_mission_chain?: Record<string, unknown> | null;
 }
 
 export interface StatusPresentation {
@@ -489,6 +565,10 @@ export interface MissionRecord {
   rollback_available?: boolean | null;
   rollback_snapshot?: Record<string, unknown> | null;
   rollback?: Record<string, unknown> | null;
+  // Gate 6 UI: a multi-step mission's own per-step seals (see
+  // extractStepReviewerResults above) -- never set by a single-action mission,
+  // which carries its one Gate 6 result on quality_gates.gates.reviewer instead.
+  sealed_mission_chain?: Record<string, unknown> | null;
 }
 
 export interface OrchestrationResponseData {
