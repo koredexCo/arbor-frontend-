@@ -52,6 +52,9 @@ import {
   type SimpleMissionResponseData,
   qualityGatesOverallVerdict,
   firstFailingGate,
+  extractReviewerGateResult,
+  extractStepReviewerResults,
+  type QualityGateReviewerResult,
   extractHumanApprovalEvidence,
   resolveApprovalSource,
 } from "../services/orchestratorApi";
@@ -278,6 +281,9 @@ export const MissionsPage: React.FC = () => {
       rollback_snapshot: missionDetailOverlay.rollback_snapshot ?? baseActiveMission.rollback_snapshot,
       rollback: missionDetailOverlay.rollback ?? baseActiveMission.rollback,
       sealed_mrr: missionDetailOverlay.sealed_mrr ?? baseActiveMission.sealed_mrr,
+      // Gate 6 UI: same "overlay wins when present" rule as quality_gates above --
+      // a multi-step mission's per-step Gate 6 results live here, not on quality_gates.
+      sealed_mission_chain: missionDetailOverlay.sealed_mission_chain ?? baseActiveMission.sealed_mission_chain,
     };
   }, [baseActiveMission, missionDetailOverlay]);
 
@@ -1151,6 +1157,77 @@ export const MissionsPage: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* Gate 6: Adversarial Code Review -- quality_gates.gates.reviewer's own
+                  result (backend's adversarial_code_reviewer.py), shown separately from
+                  the generic Quality Gate Results list above because it carries a verdict,
+                  a concerns list and a reason the generic per-gate status string can't.
+                  Absent entirely (renders nothing) when Gate 6 never ran for this mission
+                  (quality gates off, no mutating step, or no project_path/node) -- for
+                  EITHER a single-action mission's own quality_gates.gates.reviewer or a
+                  multi-step mission's per-step entries under sealed_mission_chain. Never
+                  shown as passed/failed -- Gate 6 is advisory evidence only. */}
+              {(() => {
+                const reviewerResult = extractReviewerGateResult(activeMission.quality_gates);
+                const stepReviewerResults = extractStepReviewerResults(activeMission.sealed_mission_chain);
+                if (!reviewerResult && stepReviewerResults.length === 0) return null;
+
+                const renderReviewerEntry = (entry: QualityGateReviewerResult, label: string, key: string) => (
+                  <div
+                    key={key}
+                    className="p-2.5 rounded-lg border border-app-border bg-app-secondary text-xs font-mono space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-app-text">{label}</span>
+                      <FeatureUnavailableBadge
+                        status={entry.status === "reviewed" ? (entry.verdict === "concerns" ? "DEGRADED" : "LIVE") : "UNAVAILABLE"}
+                        label={
+                          entry.status === "reviewed"
+                            ? entry.verdict === "concerns"
+                              ? "CONCERNS RAISED"
+                              : "NO CONCERNS"
+                            : "REVIEW UNAVAILABLE"
+                        }
+                      />
+                    </div>
+                    {entry.status === "reviewed" && Array.isArray(entry.concerns) && entry.concerns.length > 0 && (
+                      <div className="space-y-0.5 text-app-muted">
+                        {entry.concerns.map((concern, i) => (
+                          <div key={i}>- {concern}</div>
+                        ))}
+                      </div>
+                    )}
+                    {entry.status === "unavailable" && (
+                      <div className="text-app-dim">
+                        reason: <span className="text-app-text">{entry.reason || "unknown"}</span>
+                      </div>
+                    )}
+                    <div className="text-app-dim">
+                      provider: <span className="text-app-text">{entry.provider || "—"}</span>{" "}
+                      model_id: <span className="text-app-text">{entry.model_id || "—"}</span>
+                    </div>
+                  </div>
+                );
+
+                return (
+                  <div className="p-5 bg-app-card border border-app-border rounded-xl space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-app-text">
+                      <Microscope className="w-4 h-4 text-app-text" />
+                      Adversarial Code Review (Gate 6)
+                    </div>
+                    <div className="space-y-1.5">
+                      {reviewerResult && renderReviewerEntry(reviewerResult, "Reviewer verdict", "reviewer-single")}
+                      {stepReviewerResults.map((entry, i) =>
+                        renderReviewerEntry(
+                          entry.reviewer,
+                          entry.step_id ? `Step ${entry.step_id}` : `Step ${i + 1}`,
+                          entry.step_id || `reviewer-step-${i}`
+                        )
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Task AY: Rollback -- a quality-gate failure only OFFERS this snapshot
                   (ref + method), it is never auto-restored by the backend; there is
