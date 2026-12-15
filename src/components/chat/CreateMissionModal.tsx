@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ArrowRight,
   ExternalLink,
+  Sparkles,
 } from "lucide-react";
 import {
   orchestrateTask,
@@ -234,9 +235,24 @@ export const CreateMissionModal: React.FC<CreateMissionModalProps> = ({
             )}
 
             <div>
-              <label className="text-xs font-semibold uppercase tracking-wider text-app-dim block mb-1.5">
-                Mission Objective / Goal Description
-              </label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-semibold uppercase tracking-wider text-app-dim">
+                  Mission Objective / Goal Description
+                </label>
+                {/* docs/design/MIGRATE_MISSION.md §5.1: pure UI convenience -- pre-fills the
+                    SAME free-text objective a user could type by hand, submitted through the
+                    SAME orchestrateTask call below; never a second code path around the
+                    planner's own "migrate pydantic" heuristic classifier. */}
+                <button
+                  type="button"
+                  onClick={() => setObjective("Migrate Pydantic v1 → v2")}
+                  className="flex items-center gap-1 px-2 py-0.5 rounded-full border border-app-border text-[10px] text-app-muted hover:text-app-text hover:bg-app-secondary transition-colors"
+                  title="Pre-fill the objective with the canonical Pydantic migration phrasing"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Migrate Pydantic v1 → v2
+                </button>
+              </div>
               <textarea
                 value={objective}
                 onChange={(e) => setObjective(e.target.value)}

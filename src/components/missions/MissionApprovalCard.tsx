@@ -1,11 +1,36 @@
 import React, { useState } from "react";
-import { ShieldCheck, CheckCircle2, XCircle, Copy, Check } from "lucide-react";
+import { ShieldCheck, CheckCircle2, XCircle, Copy, Check, GitBranch } from "lucide-react";
 import {
   resolveNodeApprovalMode,
   resolveRequiresStrongConfirmation,
   resolveRiskClassLabel,
+  extractMigrationRunPreview,
+  MIGRATION_RUN_TOOL_NAME,
+  type MigrationRunPreview,
   type MissionApprovalDetail,
 } from "../../services/orchestratorApi";
+
+/**
+ * docs/design/MIGRATE_MISSION.md §1.4/§5.2 item 1: a small, friendly preview
+ * for a "migration.run" CAS #1 request -- migration_type/target_dir only,
+ * the same two fields the raw parameters JSON below already shows, just
+ * labeled instead of dumped as JSON. Plain text interpolation only, never
+ * dangerouslySetInnerHTML.
+ */
+const MigrationRunPreviewBlock: React.FC<{ preview: MigrationRunPreview }> = ({ preview }) => (
+  <div className="p-2.5 bg-app-secondary border border-app-border rounded-lg text-[11px] font-mono text-app-dim space-y-1">
+    <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-app-dim">
+      <GitBranch className="w-3 h-3" />
+      Migration preview
+    </div>
+    <div>
+      Migration type: <span className="text-app-text">{preview.migration_type}</span>
+    </div>
+    <div>
+      Target directory: <span className="text-app-text">{preview.target_dir}</span>
+    </div>
+  </div>
+);
 
 /**
  * Task AM (cancel-workspace-query-20261124): navigator.clipboard.writeText can
@@ -158,16 +183,26 @@ export const MissionApprovalCard: React.FC<MissionApprovalCardProps> = ({
                     )}
                   </div>
                 </div>
-                {isAwaiting && (
-                  <div className="space-y-2">
-                    <div className="text-[11px] text-app-muted">
-                      Tool: <span className="font-mono text-app-text">{approvalDetail.tool_name}</span>
+                {isAwaiting && (() => {
+                  const migrationPreview =
+                    approvalDetail.tool_name === MIGRATION_RUN_TOOL_NAME
+                      ? extractMigrationRunPreview(step.parameters)
+                      : null;
+                  return (
+                    <div className="space-y-2">
+                      <div className="text-[11px] text-app-muted">
+                        Tool: <span className="font-mono text-app-text">{approvalDetail.tool_name}</span>
+                      </div>
+                      {migrationPreview ? (
+                        <MigrationRunPreviewBlock preview={migrationPreview} />
+                      ) : (
+                        <pre className="p-2.5 bg-app-secondary border border-app-border rounded text-[11px] font-mono text-app-text overflow-x-auto overflow-y-auto max-h-64 whitespace-pre-wrap">
+                          {JSON.stringify(step.parameters ?? {}, null, 2)}
+                        </pre>
+                      )}
                     </div>
-                    <pre className="p-2.5 bg-app-secondary border border-app-border rounded text-[11px] font-mono text-app-text overflow-x-auto overflow-y-auto max-h-64 whitespace-pre-wrap">
-                      {JSON.stringify(step.parameters ?? {}, null, 2)}
-                    </pre>
-                  </div>
-                )}
+                  );
+                })()}
               </div>
             );
           })}
@@ -177,11 +212,19 @@ export const MissionApprovalCard: React.FC<MissionApprovalCardProps> = ({
           <div className="text-[11px] text-app-muted">
             Tool: <span className="font-mono text-app-text">{approvalDetail.tool_name}</span>
           </div>
-          {!isPartial && (
-            <pre className="p-2.5 bg-app-secondary border border-app-border rounded text-[11px] font-mono text-app-text overflow-x-auto overflow-y-auto max-h-64 whitespace-pre-wrap">
-              {JSON.stringify(approvalDetail.parameters ?? {}, null, 2)}
-            </pre>
-          )}
+          {!isPartial && (() => {
+            const migrationPreview =
+              approvalDetail.tool_name === MIGRATION_RUN_TOOL_NAME
+                ? extractMigrationRunPreview(approvalDetail.parameters)
+                : null;
+            return migrationPreview ? (
+              <MigrationRunPreviewBlock preview={migrationPreview} />
+            ) : (
+              <pre className="p-2.5 bg-app-secondary border border-app-border rounded text-[11px] font-mono text-app-text overflow-x-auto overflow-y-auto max-h-64 whitespace-pre-wrap">
+                {JSON.stringify(approvalDetail.parameters ?? {}, null, 2)}
+              </pre>
+            );
+          })()}
         </div>
       )}
 
