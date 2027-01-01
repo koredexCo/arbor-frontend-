@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Frontend Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Type-check and build
+        run: npm run build
+      # The lint has ~430 existing findings, so it is reported but does not block yet.
+      # Make it blocking (remove continue-on-error) once the count reaches zero.
+      - name: Lint (informational)
+        run: npm run lint
+        continue-on-error: true
